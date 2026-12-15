@@ -233,22 +233,28 @@ export class ThirdPersonCharacter {
     }
 
     if (rawJump) {
-      const cleaned = stripRootMotion(rawJump, { lockX: true, lockY: true, lockZ: true, refZ: -96.0 });
-      // Trim slow anticipation so jump responds immediately on Space press
+      // Exact Mixamo 'Jump' keyframes: f=26 takeoff -> f=37 apex -> f=48 touch-down -> f=56 recover
+      // Pin Hips Z near -95.5 during airborne frames since Rapier3D drives the true parabolic arc!
+      const cleaned = stripRootMotion(rawJump, { lockX: true, lockY: true, lockZ: true, refZ: -95.5 });
       const jumpClip = cleaned.duration > 2.0
-        ? THREE.AnimationUtils.subclip(cleaned, 'JumpSnappy', 22, 62, 30)
+        ? THREE.AnimationUtils.subclip(cleaned, 'JumpArc', 26, 56, 30)
         : cleaned;
       this.actions.jump = this.mixer.clipAction(jumpClip);
       this.actions.jump.setLoop(THREE.LoopOnce, 1);
       this.actions.jump.clampWhenFinished = true;
+      this.actions.jump.timeScale = 1.25;
     }
 
     if (rawFall) {
+      // Mixamo 'Jumping Down': only used for real high-ledge drops (e.g. diving tower -> pool),
+      // using the clean airborne descent + landing frames (f=44..64) instead of the ledge-jump windup!
       const cleaned = stripRootMotion(rawFall, { lockX: true, lockY: true, lockZ: true, refZ: -95.0 });
       const fallClip = cleaned.duration > 2.5
-        ? THREE.AnimationUtils.subclip(cleaned, 'FallLoop', 32, 66, 30)
+        ? THREE.AnimationUtils.subclip(cleaned, 'DropFall', 44, 64, 30)
         : cleaned;
       this.actions.fall = this.mixer.clipAction(fallClip);
+      this.actions.fall.setLoop(THREE.LoopOnce, 1);
+      this.actions.fall.clampWhenFinished = true;
     }
 
     if (rawClimb) {
@@ -262,6 +268,8 @@ export class ThirdPersonCharacter {
 
     // Start in Neutral Idle
     this.currentState = 'idle';
+    this._airTime = 0;
+    this._inJump = false;
     if (this.actions.idle) {
       this.actions.idle.reset().play();
     }
@@ -282,7 +290,7 @@ export class ThirdPersonCharacter {
 
     next.enabled = true;
     next.reset();
-    if (nextState === 'jump') {
+    if (nextState === 'jump' || nextState === 'fall') {
       next.setLoop(THREE.LoopOnce, 1);
       next.clampWhenFinished = true;
     }
@@ -341,12 +349,31 @@ export class ThirdPersonCharacter {
     let desired = 'idle';
     if (onLadder) {
       desired = 'climb';
+      this._airTime = 0;
+      this._inJump = false;
     } else if (!grounded) {
-      desired = velY > 0.8 ? 'jump' : (this.actions.fall ? 'fall' : 'jump');
-    } else if (isMoving) {
-      desired = sprint ? 'run' : 'walk';
+      this._airTime += dt;
+      if (velY > 1.2) {
+        // Player actively jumped (Spacebar) -> stay in clean Jump animation for the whole arc!
+        this._inJump = true;
+      }
+      if (this._inJump) {
+        desired = 'jump';
+      } else if (this._airTime > 0.22 && velY < -4.2 && this.actions.fall) {
+        // Real high-ledge drop (e.g. diving board or pool drop-off without jumping)
+        desired = 'fall';
+      } else if (this._airTime > 0.14) {
+        desired = 'jump';
+      } else {
+        // Ignore 1-2 frame step/slope micro-ungrounding so stairs never flicker jump!
+        desired = isMoving ? (sprint ? 'run' : 'walk') : 'idle';
+      }
+    } else {
+      this._airTime = 0;
+      this._inJump = false;
+      desired = isMoving ? (sprint ? 'run' : 'walk') : 'idle';
     }
-    this._transitionTo(desired, onLadder ? 0.14 : 0.20);
+    this._transitionTo(desired, (desired === 'jump' || onLadder) ? 0.10 : 0.18);
 
     // Sync ladder climb animation speed directly to vertical W/S climb input!
     if (this.currentState === 'climb' && this.actions.climb) {
