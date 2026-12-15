@@ -193,7 +193,7 @@ export class PhysicsWorld {
           this.velY = 0;
           this.grounded = true;
           this.world.step();
-          return { isMoving: true, onLadder: true };
+          return { isMoving: true, onLadder: true, grounded: true, velY: 0, ladderFaceDir: null };
         }
 
         // Reached bottom of ladder and pressing down -> dismount onto floor
@@ -206,7 +206,13 @@ export class PhysicsWorld {
           const nz = cur.z + (lad.z - cur.z) * Math.min(1, dt * 8.0);
           this.playerBody.setNextKinematicTranslation({ x: nx, y: nextY, z: nz });
           this.world.step();
-          return { isMoving: Math.abs(climbVel) > 0.1, onLadder: true };
+          return {
+            isMoving: Math.abs(climbVel) > 0.1,
+            onLadder: true,
+            grounded: false,
+            velY: climbVel,
+            ladderFaceDir: lad.faceDir,
+          };
         }
       }
     }
@@ -241,7 +247,32 @@ export class PhysicsWorld {
     this.world.step();
 
     const horizMoved = Math.hypot(corrected.x, corrected.z);
-    return { isMoving: horizMoved > 0.002 && this.grounded, onLadder: false };
+    return {
+      isMoving: horizMoved > 0.002 && this.grounded,
+      onLadder: false,
+      grounded: this.grounded,
+      velY: this.velY,
+      ladderFaceDir: null,
+    };
+  }
+
+  getFeetPosition(outVec) {
+    const t = this.playerBody.translation();
+    return outVec.set(t.x, t.y - FOOT_TO_CENTER, t.z);
+  }
+
+  // Rapier3D spring-arm raycast so 3rd-person camera smoothly pulls forward instead of clipping walls!
+  castCameraRay(origin, dir, maxDist) {
+    if (!this.world) return maxDist;
+    const ray = new RAPIER.Ray(
+      { x: origin.x, y: origin.y, z: origin.z },
+      { x: dir.x, y: dir.y, z: dir.z }
+    );
+    const hit = this.world.castRay(ray, maxDist, true, undefined, undefined, this.playerCollider);
+    if (hit && hit.timeOfImpact < maxDist) {
+      return Math.max(0.45, hit.timeOfImpact - 0.22);
+    }
+    return maxDist;
   }
 
   getPromptHint() {

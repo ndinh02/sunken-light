@@ -8,6 +8,7 @@ import { createBloomExtractMaterial, createBloomBlurMaterial, createFinalComposi
 import { buildSceneProps } from './sceneProps.js';
 import { NatatoriumAudio } from './audio.js';
 import { PhysicsWorld } from './physics.js';
+import { ThirdPersonCharacter } from './character.js';
 
 // =============================================================================
 // SUNKEN LIGHT — Custom Hybrid GI + HDR + Volumetric + Rapier3D Physics Engine
@@ -23,27 +24,27 @@ const WATER_Y = -1.75;
 const VIEWPOINTS = [
   {
     name: 'Poolside Vista',
-    pos: new THREE.Vector3(-9.4, 1.62, -1.8),
-    look: new THREE.Vector3(6.0, 0.7, 1.4),
+    pos: new THREE.Vector3(-9.1, 1.56, -1.8),
+    look: new THREE.Vector3(6.0, 0.6, 1.4),
   },
   {
     name: 'Graffiti Gallery (GI)',
-    pos: new THREE.Vector3(-1.5, 0.35, -2.1),
+    pos: new THREE.Vector3(-1.5, -0.06, -2.1),
     look: new THREE.Vector3(3.8, 1.75, -7.8),
   },
   {
     name: 'Deep End Reflection',
-    pos: new THREE.Vector3(2.8, 1.62, -5.2),
+    pos: new THREE.Vector3(2.8, 1.56, -5.2),
     look: new THREE.Vector3(4.2, -0.4, 4.8),
   },
   {
     name: 'Inside Drained Basin',
-    pos: new THREE.Vector3(-4.6, 0.25, 0.4),
-    look: new THREE.Vector3(8.5, 1.8, 0.2),
+    pos: new THREE.Vector3(-4.6, 0.18, 0.4),
+    look: new THREE.Vector3(8.5, 1.6, 0.2),
   },
   {
     name: 'Collapsed Wall Breach',
-    pos: new THREE.Vector3(8.8, 1.62, -3.2),
+    pos: new THREE.Vector3(8.8, 1.56, -3.2),
     look: new THREE.Vector3(14.5, 1.4, 1.6),
   },
 ];
@@ -323,6 +324,15 @@ async function init() {
   // Build All Procedural Storytelling Props, Railings, Ladders, Debris & Dust Motes
   const { moteMat, dustPoints } = buildSceneProps({ scene, shadowGroup, textures, sharedUniforms });
 
+  // Load Rigged Third-Person Character (Adam Mixamo Draco GLB + Skin SSS + C++ 3D SH GI!)
+  setStatus('Loading rigged 3rd-person character & Mixamo mocap animations...');
+  const character = new ThirdPersonCharacter({ scene, shadowGroup, sharedUniforms });
+  try {
+    await character.loadDefault('adam.glb');
+  } catch (charErr) {
+    console.warn('Character GLB load skipped:', charErr);
+  }
+
   // ===========================================================================
   // 4. Bake Static Sun Shadow Map (2048x2048) & Room HDR Cubemap Probe Once!
   // ===========================================================================
@@ -331,14 +341,16 @@ async function init() {
   renderer.clear();
   renderer.render(shadowScene, sunCam);
 
-  // Render HDR Cubemap Probe inside the pool hall (with water hidden so it doesn't self-reflect black)
+  // Render HDR Cubemap Probe inside the pool hall (hide water & character so probe captures clean room)
   waterMesh.visible = false;
   dustPoints.visible = false;
+  character.setVisible(false);
   sharedUniforms.uIsReflectionPass.value = 1.0;
   cubeCam.update(renderer, scene);
   sharedUniforms.uIsReflectionPass.value = 0.0;
   waterMesh.visible = true;
   dustPoints.visible = true;
+  character.setVisible(true);
   renderer.setRenderTarget(null);
 
   // ===========================================================================
@@ -356,7 +368,7 @@ async function init() {
   const finalMat = createFinalCompositeMaterial();
 
   // ===========================================================================
-  // 6. Camera Navigation, First-Person Body-Cam Physics, & Cinematic Tour
+  // 6. Camera Navigation, GTA Over-the-Shoulder Spring-Arm, & Cinematic Tour
   // ===========================================================================
   const audio = new NatatoriumAudio();
   const raycaster = new THREE.Raycaster();
@@ -366,6 +378,8 @@ async function init() {
     pitch: 0,
     pos: VIEWPOINTS[0].pos.clone(),
     vel: new THREE.Vector3(),
+    thirdPerson: character.loaded,
+    camArmDist: 2.55,
     pointerLocked: false,
     dragging: false,
     lastMouseX: 0,
@@ -392,7 +406,10 @@ async function init() {
     const dir = lookTarget.clone().sub(pos).normalize();
     state.yaw = Math.atan2(-dir.x, -dir.z);
     state.pitch = Math.asin(Math.max(-0.98, Math.min(0.98, dir.y)));
-    if (syncPhysics) physics.setEyePosition(pos);
+    if (syncPhysics) {
+      physics.setEyePosition(pos);
+      character.setFacingFromLookDir(new THREE.Vector3(dir.x, 0, dir.z));
+    }
   }
   setCameraPose(VIEWPOINTS[0].pos, VIEWPOINTS[0].look);
 
@@ -412,14 +429,14 @@ async function init() {
   window.addEventListener('mousemove', (e) => {
     if (state.pointerLocked) {
       state.yaw -= e.movementX * 0.0022;
-      state.pitch = Math.max(-1.42, Math.min(1.42, state.pitch - e.movementY * 0.0022));
+      state.pitch = Math.max(-1.15, Math.min(1.15, state.pitch - e.movementY * 0.0022));
     } else if (state.dragging) {
       const dx = e.clientX - state.lastMouseX;
       const dy = e.clientY - state.lastMouseY;
       state.lastMouseX = e.clientX;
       state.lastMouseY = e.clientY;
       state.yaw -= dx * 0.0038;
-      state.pitch = Math.max(-1.42, Math.min(1.42, state.pitch - dy * 0.0038));
+      state.pitch = Math.max(-1.15, Math.min(1.15, state.pitch - dy * 0.0038));
     }
   });
   canvas.addEventListener('dblclick', () => {
@@ -427,6 +444,23 @@ async function init() {
   });
   document.addEventListener('pointerlockchange', () => {
     state.pointerLocked = document.pointerLockElement === canvas;
+  });
+
+  // Drag-and-drop any local Mixamo/glTF .glb file straight onto the canvas to swap characters live!
+  window.addEventListener('dragover', (e) => { e.preventDefault(); });
+  window.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file || !file.name.toLowerCase().endsWith('.glb')) return;
+    try {
+      const buf = await file.arrayBuffer();
+      await character.loadFromArrayBuffer(buf);
+      state.thirdPerson = true;
+      character.setVisible(true);
+      syncUI();
+    } catch (err) {
+      console.error('Failed to load dropped GLB:', err);
+    }
   });
 
   // Touch drag support for mobile/tablet
@@ -444,13 +478,14 @@ async function init() {
       const dy = e.touches[0].clientY - lastTouch.y;
       lastTouch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
       state.yaw -= dx * 0.0045;
-      state.pitch = Math.max(-1.42, Math.min(1.42, state.pitch - dy * 0.0045));
+      state.pitch = Math.max(-1.15, Math.min(1.15, state.pitch - dy * 0.0045));
     }
   }, { passive: true });
 
   // ===========================================================================
   // 7. Interactive UI & Keyboard Controls Wiring
   // ===========================================================================
+  const elCamToggle = document.getElementById('btn-cam');
   const elGiToggle = document.getElementById('btn-gi');
   const elFlashToggle = document.getElementById('btn-flash');
   const elTourToggle = document.getElementById('btn-tour');
@@ -469,6 +504,10 @@ async function init() {
   const vpButtons = Array.from(document.querySelectorAll('.vp-btn'));
 
   function syncUI() {
+    if (elCamToggle) {
+      elCamToggle.classList.toggle('active', state.thirdPerson);
+      elCamToggle.textContent = state.thirdPerson ? 'Cam: 3rd Person' : 'Cam: 1st Person';
+    }
     elGiToggle.classList.toggle('active', state.giEnabled);
     elGiToggle.textContent = state.giEnabled ? 'GI: 3-Bounce ON' : 'GI: OFF (Direct)';
     elGiBadge.textContent = state.giEnabled ? 'C++ 3-BOUNCE GI' : 'DIRECT ONLY';
@@ -497,6 +536,12 @@ async function init() {
     syncUI();
   }
 
+  if (elCamToggle) {
+    elCamToggle.addEventListener('click', () => {
+      state.thirdPerson = !state.thirdPerson;
+      syncUI();
+    });
+  }
   elGiToggle.addEventListener('click', () => { state.giEnabled = !state.giEnabled; syncUI(); });
   elFlashToggle.addEventListener('click', () => { state.flashlightOn = !state.flashlightOn; syncUI(); });
   elTourToggle.addEventListener('click', () => { state.cinematicTour = !state.cinematicTour; updateTourBtn(); syncUI(); });
@@ -522,6 +567,12 @@ async function init() {
 
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
+    if (k === 'tab') {
+      e.preventDefault();
+      state.thirdPerson = !state.thirdPerson;
+      syncUI();
+      return;
+    }
     state.keys[k] = true;
     if (k === 'g') { state.giEnabled = !state.giEnabled; syncUI(); }
     if (k === 'f') { state.flashlightOn = !state.flashlightOn; syncUI(); }
@@ -537,6 +588,7 @@ async function init() {
     setViewpoint: (idx) => jumpToViewpoint(idx),
     setGI: (on) => { state.giEnabled = !!on; syncUI(); },
     setFlashlight: (on) => { state.flashlightOn = !!on; syncUI(); },
+    setThirdPerson: (on) => { state.thirdPerson = !!on; syncUI(); },
     setDebugMode: (m) => { state.debugMode = m; syncUI(); },
     setPose: (px, py, pz, lx, ly, lz) => {
       state.cinematicTour = false;
@@ -553,6 +605,7 @@ async function init() {
     state.activeViewpoint = vpIdx;
     setCameraPose(VIEWPOINTS[vpIdx].pos, VIEWPOINTS[vpIdx].look);
   }
+  if (params.has('cam')) state.thirdPerson = params.get('cam') !== '1';
   if (params.has('gi')) state.giEnabled = params.get('gi') !== '0';
   if (params.has('flash')) state.flashlightOn = params.get('flash') === '1';
   if (params.has('pass')) state.debugMode = parseInt(params.get('pass'), 10) || 0;
@@ -659,9 +712,16 @@ async function init() {
       fpsTimer = 0;
     }
 
-    // 1. Update Camera (Rapier3D Kinematic Capsule Physics + Ladders, or Cinematic Tour)
+    // 1. Update Camera & Rigged Third-Person Character (Rapier3D Physics + Ladders)
     let isMoving = false;
+    let isSprint = false;
+    const feetPos = new THREE.Vector3();
+    const moveDirXZ = new THREE.Vector3();
     const elLadderHint = document.getElementById('ladder-hint');
+
+    const useThirdPerson = state.thirdPerson && character.loaded && !state.cinematicTour;
+    character.setVisible(useThirdPerson);
+
     if (state.cinematicTour) {
       state.tourTime += dt * 0.11;
       const seg = state.tourTime % VIEWPOINTS.length;
@@ -678,20 +738,43 @@ async function init() {
       right.set(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
 
       let forwardInput = 0;
-      const move = new THREE.Vector3();
-      if (state.keys['w'] || state.keys['arrowup']) { move.add(forward); forwardInput += 1; }
-      if (state.keys['s'] || state.keys['arrowdown']) { move.sub(forward); forwardInput -= 1; }
-      if (state.keys['d'] || state.keys['arrowright']) move.add(right);
-      if (state.keys['a'] || state.keys['arrowleft']) move.sub(right);
-      if (move.lengthSq() > 0.001) move.normalize();
+      if (state.keys['w'] || state.keys['arrowup']) { moveDirXZ.add(forward); forwardInput += 1; }
+      if (state.keys['s'] || state.keys['arrowdown']) { moveDirXZ.sub(forward); forwardInput -= 1; }
+      if (state.keys['d'] || state.keys['arrowright']) moveDirXZ.add(right);
+      if (state.keys['a'] || state.keys['arrowleft']) moveDirXZ.sub(right);
+      if (moveDirXZ.lengthSq() > 0.001) moveDirXZ.normalize();
 
       const jumpPressed = Boolean(state.keys[' ']);
-      const sprint = Boolean(state.keys['shift']);
+      isSprint = Boolean(state.keys['shift']);
 
       // Run real Rapier3D WASM collision, gravity, stair autostep, and ladder climbing!
-      const res = physics.step(dt, move, { forwardInput, jumpPressed, sprint });
+      const res = physics.step(dt, moveDirXZ, { forwardInput, jumpPressed, sprint: isSprint });
       physics.getEyePosition(state.pos);
+      physics.getFeetPosition(feetPos);
       isMoving = res.isMoving;
+
+      // Update rigged 3rd-person character skeleton, locomotion state machine, Look-At IK & wetness!
+      if (useThirdPerson) {
+        character.update(dt, {
+          feetPos,
+          moveDirXZ,
+          isMoving,
+          sprint: isSprint,
+          grounded: res.grounded,
+          velY: res.velY,
+          onLadder: res.onLadder,
+          ladderFaceDir: res.ladderFaceDir,
+          climbInput: forwardInput,
+          camYaw: state.yaw,
+          camPitch: state.pitch,
+        });
+
+        // Re-render 2048² sun shadow map with live animated character skeleton!
+        // Makes Adam cast crisp moving shadows AND slice real-time shadow holes through volumetric sunbeams!
+        renderer.setRenderTarget(shadowRT);
+        renderer.clear();
+        renderer.render(shadowScene, sunCam);
+      }
 
       // Show contextual ladder prompt when standing next to or climbing a ladder
       if (elLadderHint) {
@@ -704,10 +787,10 @@ async function init() {
         }
       }
 
-      // Subtle footsteps & body-camera walking bob
+      // Subtle footsteps & walking bob
       if (isMoving) {
-        state.walkBob += dt * (sprint ? 12.5 : 8.5);
-        state.stepPhase += dt * (sprint ? 2.8 : 1.9);
+        state.walkBob += dt * (isSprint ? 12.5 : 8.5);
+        state.stepPhase += dt * (isSprint ? 2.8 : 1.9);
         if (state.stepPhase >= 1.0) {
           state.stepPhase -= 1.0;
           const feetY = physics.getFeetY();
@@ -717,17 +800,41 @@ async function init() {
       }
     }
 
-    // Apply subtle organic handheld body-cam breathing sway
-    const bobY = state.bodyCamFx ? (isMoving ? Math.sin(state.walkBob) * 0.032 : Math.sin(elapsed * 1.4) * 0.007) : 0.0;
-    const bobX = state.bodyCamFx && isMoving ? Math.cos(state.walkBob * 0.5) * 0.018 : 0.0;
-
-    camera.position.set(state.pos.x + right.x * bobX, state.pos.y + bobY, state.pos.z + right.z * bobX);
+    // Compute camera look direction
     lookVec.set(
       -Math.sin(state.yaw) * Math.cos(state.pitch),
       Math.sin(state.pitch),
       -Math.cos(state.yaw) * Math.cos(state.pitch)
     ).normalize();
-    const camLookTarget = camera.position.clone().add(lookVec);
+    right.set(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
+
+    // Apply GTA-style Over-the-Shoulder Spring-Arm Camera (3rd Person) OR Body-Cam (1st Person)
+    let camLookTarget;
+    if (useThirdPerson) {
+      // Right-shoulder framing pivot (+0.48m right, +1.30m above sneakers -> keeps shoes & cast shadow above HUD!)
+      const shoulderPivot = new THREE.Vector3(
+        feetPos.x + right.x * 0.48,
+        feetPos.y + 1.30,
+        feetPos.z + right.z * 0.48
+      );
+      const backDir = lookVec.clone().negate();
+      const idealDist = (isSprint && isMoving) ? 3.35 : 2.95;
+      const safeDist = physics.castCameraRay(shoulderPivot, backDir, idealDist);
+      // Instant pull-in when hitting a concrete pillar/wall, smooth ease-out when space opens up
+      const armLerp = safeDist < state.camArmDist ? Math.min(1.0, dt * 24.0) : Math.min(1.0, dt * 7.5);
+      state.camArmDist += (safeDist - state.camArmDist) * armLerp;
+
+      const bobY = state.bodyCamFx ? (isMoving ? Math.sin(state.walkBob) * 0.018 : Math.sin(elapsed * 1.4) * 0.004) : 0.0;
+      camera.position.copy(shoulderPivot).addScaledVector(backDir, state.camArmDist);
+      camera.position.y += 0.24 + bobY;
+      camLookTarget = shoulderPivot.clone().addScaledVector(lookVec, 10.0);
+    } else {
+      const bobY = state.bodyCamFx ? (isMoving ? Math.sin(state.walkBob) * 0.032 : Math.sin(elapsed * 1.4) * 0.007) : 0.0;
+      const bobX = state.bodyCamFx && isMoving ? Math.cos(state.walkBob * 0.5) * 0.018 : 0.0;
+      camera.position.set(state.pos.x + right.x * bobX, state.pos.y + bobY, state.pos.z + right.z * bobX);
+      camLookTarget = camera.position.clone().add(lookVec);
+    }
+
     camera.up.set(0, 1, 0);
     camera.lookAt(camLookTarget);
     camera.updateMatrixWorld();
@@ -741,10 +848,9 @@ async function init() {
     sharedUniforms.uFlashOn.value = state.flashlightOn ? 1.0 : 0.0;
 
     if (state.flashlightOn) {
-      // Offset flashlight slightly to player's right hip/hand like a body-cam explorer
-      const fPos = camera.position.clone()
-        .addScaledVector(right, 0.22)
-        .add(new THREE.Vector3(0, -0.18, 0));
+      const fPos = useThirdPerson
+        ? character.getFlashlightOrigin(new THREE.Vector3()).addScaledVector(lookVec, 0.15)
+        : camera.position.clone().addScaledVector(right, 0.22).add(new THREE.Vector3(0, -0.18, 0));
       sharedUniforms.uFlashPos.value.copy(fPos);
       sharedUniforms.uFlashDir.value.copy(lookVec);
 
