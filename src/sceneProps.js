@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 import { createPropMaterial } from './shaders/propMaterial.js';
+import {
+  createSculptedRockGeometry,
+  createSculptedChairGeometries,
+  createOrganicTreeBarkGeometry,
+  createCrossedFoliageCardGeometry,
+  createSlattedCrateGeometry,
+  createDrapedTarpGeometry,
+} from './sculptedMeshes.js';
 
 // Deterministic PRNG for repeatable, art-directed clutter placement
 function mulberry32(seed) {
@@ -60,8 +68,8 @@ export function buildSceneProps({ scene, shadowGroup, textures, sharedUniforms }
     metallic: 0.0,
   });
   const matWood = makeMat({
-    baseColor: new THREE.Color(0.28, 0.21, 0.14),
-    roughness: 0.82,
+    baseColor: new THREE.Color(0.19, 0.14, 0.09),
+    roughness: 0.86,
     metallic: 0.0,
   });
   const matTealPaint = makeMat({
@@ -271,38 +279,35 @@ export function buildSceneProps({ scene, shadowGroup, textures, sharedUniforms }
   }
 
   // ===========================================================================
-  // 7. HUMAN TRACES: OVERTURNED CHAIRS, CAMP CORNER, SPRAY CANS, BUOYS
+  // 7. HUMAN TRACES: SCULPTED SHELL CHAIRS, SLATTED CRATES, DRAPED TARP, SPRAY CANS
   // ===========================================================================
-  // Overturned weathered wooden/metal bench & chairs on North deck & shallow pool floor
-  const buildCollapsedChair = (cx, cy, cz, rotX, rotY, rotZ) => {
+  const { shellGeo: chairShellGeo, frameGeo: chairFrameGeo } = createSculptedChairGeometries();
+  const buildSculptedChair = (cx, cy, cz, rotX, rotY, rotZ) => {
     const grp = new THREE.Group();
     grp.position.set(cx, cy, cz);
     grp.rotation.set(rotX, rotY, rotZ);
-    const addPart = (g, m, p, r = [0, 0, 0]) => {
-      const mesh = new THREE.Mesh(g, m);
-      mesh.position.set(...p);
-      mesh.rotation.set(...r);
-      grp.add(mesh);
-    };
-    addPart(new THREE.BoxGeometry(0.46, 0.04, 0.44), matTealPaint, [0, 0.42, 0]);
-    addPart(new THREE.BoxGeometry(0.46, 0.42, 0.04), matTealPaint, [0, 0.63, -0.20], [-0.12, 0, 0]);
-    const leg = new THREE.CylinderGeometry(0.015, 0.015, 0.44, 6);
-    addPart(leg, matRusted, [-0.20, 0.21, -0.18]);
-    addPart(leg, matRusted, [ 0.20, 0.21, -0.18]);
-    addPart(leg, matRusted, [-0.20, 0.21,  0.18]);
-    addPart(leg, matRusted, [ 0.20, 0.21,  0.18]);
+    const shell = new THREE.Mesh(chairShellGeo, matTealPaint);
+    const frame = new THREE.Mesh(chairFrameGeo, matRusted);
+    grp.add(shell, frame);
     scene.add(grp);
+    if (shadowGroup) {
+      const sGrp = new THREE.Group();
+      sGrp.position.copy(grp.position);
+      sGrp.rotation.copy(grp.rotation);
+      sGrp.add(new THREE.Mesh(chairShellGeo, shadowGroup.userData.depthMat));
+      shadowGroup.add(sGrp);
+    }
   };
-  buildCollapsedChair(-3.2, 0.23, -6.4,  1.48,  0.65, 0.22); // Knocked over near graffiti wall
-  buildCollapsedChair(-1.4, 0.0,  -6.8,  0.0,   0.42, 0.0);  // Upright facing the pool
-  buildCollapsedChair( 2.8, 0.22,  5.9, -1.52, -0.85, 0.15); // Tipped over in sunlit South deck puddle!
-  buildCollapsedChair(-4.2, poolFloorY(-4.2) + 0.22, -1.6, 1.56, 1.12, 0.30); // Thrown into dry shallow pool!
+  buildSculptedChair(-3.2, 0.24, -6.4,  1.42,  0.65, 0.22); // Knocked over near graffiti wall
+  buildSculptedChair(-1.4, 0.0,  -6.8,  0.0,   0.42, 0.0);  // Upright facing the pool
+  buildSculptedChair( 2.8, 0.24,  5.9, -1.45, -0.85, 0.15); // Tipped over in sunlit South deck puddle!
+  buildSculptedChair(-4.2, poolFloorY(-4.2) + 0.24, -1.6, 1.48, 1.12, 0.30); // Thrown into dry shallow pool!
 
   // Squatter camp / explorer traces under North gallery shadow (X = 1.5..4.2, Z = -7.2)
-  addMesh(new THREE.BoxGeometry(0.76, 0.46, 0.54), matWood, [2.2, 0.23, -7.15], [0, 0.24, 0]);
-  addMesh(new THREE.BoxGeometry(0.52, 0.36, 0.42), matWood, [2.95, 0.18, -7.25], [0, -0.35, 0]);
-  // Rolled sleeping tarp / blanket
-  addMesh(new THREE.CylinderGeometry(0.16, 0.17, 1.15, 10), matTarp, [3.65, 0.16, -7.15], [Math.PI / 2, 0, 1.25]);
+  addMesh(createSlattedCrateGeometry(0.76, 0.46, 0.54), matWood, [2.2, 0.23, -7.15], [0, 0.24, 0]);
+  addMesh(createSlattedCrateGeometry(0.52, 0.36, 0.42), matWood, [2.95, 0.18, -7.25], [0, -0.35, 0]);
+  // Folded cloth-wrinkled sleeping tarp
+  addMesh(createDrapedTarpGeometry(0.16, 1.15), matTarp, [3.65, 0.14, -7.15], [Math.PI / 2, 0, 1.25]);
   // Rusted metal bucket
   addMesh(new THREE.CylinderGeometry(0.17, 0.13, 0.32, 12), matRusted, [1.45, 0.16, -7.05]);
   // Scattered colorful spray-paint cans right below the graffiti wall!
@@ -361,8 +366,9 @@ export function buildSceneProps({ scene, shadowGroup, textures, sharedUniforms }
   addMesh(new THREE.BoxGeometry(0.9, 0.28, 0.72), matConcreteDebris, [10.6, 0.14,  1.7], [0.05, 0.88, 0.07]);
 
   // ===========================================================================
-  // 9. SUNLIT EXTERIOR COURTYARD: ORGANIC MULTI-BRANCH TREES, SHRUBS & RUINS
-  //    (Replaces low-poly spheres with forked bark limbs + 2,600 instanced leaf clusters!)
+  // 9. SUNLIT EXTERIOR COURTYARD: SCULPTED SPLINE BARK TREES + BOTANICAL FOLIAGE
+  //    Uses curved spline trunks with buttress roots, Nano Banana Pro 3 bark PBR,
+  //    and crossed 3D alpha-cutout botanical leaf cards with backlit translucency!
   // ===========================================================================
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
@@ -374,107 +380,74 @@ export function buildSceneProps({ scene, shadowGroup, textures, sharedUniforms }
   addMesh(new THREE.BoxGeometry(0.65, 0.92, 2.6), matConcreteDebris, [15.4, 0.46, 3.2], [0, 0.25, 0]);
   addMesh(new THREE.CylinderGeometry(0.72, 0.72, 2.2, 12), matRusted, [16.2, 0.72, -3.4], [0, 0.4, Math.PI / 2]);
 
-  // Collect foliage cluster positions from real forked tree branches
-  const foliagePositions = [];
   const matBark = makeMat({
-    baseColor: new THREE.Color(0.22, 0.17, 0.13),
-    roughness: 0.92,
+    baseColor: new THREE.Color(0.42, 0.36, 0.30),
+    roughness: 0.94,
     metallic: 0.0,
-    albedoMap: textures.concrete.albedo,
-    ormMap: textures.concrete.orm,
-    uvScale: 1.2,
+    albedoMap: textures.bark.albedo,
+    ormMap: textures.bark.orm,
+    uvScale: 1.0,
   });
 
-  const buildOrganicTree = (tx, tz, height, spread) => {
-    // Tapered slightly crooked trunk
-    const leanX = (rand() - 0.5) * 0.10;
-    const leanZ = (rand() - 0.5) * 0.10;
-    addMesh(new THREE.CylinderGeometry(0.13, 0.28, height, 8), matBark, [tx, height * 0.5, tz], [leanX, 0, leanZ]);
+  const foliageAnchors = [];
+  const treeSpecs = [
+    [16.8, -1.9, 3.9, 2.3, 101],
+    [20.6,  2.9, 4.7, 2.7, 202],
+    [19.4, -6.0, 4.2, 2.4, 303],
+    [17.5,  6.8, 3.8, 2.2, 404],
+    // Trees outside South windows casting natural dappled silhouettes
+    [-6.5, 14.5, 4.5, 2.6, 505],
+    [ 2.8, 16.0, 5.1, 2.8, 606],
+    [10.5, 13.8, 4.2, 2.4, 707],
+  ];
 
-    // 5 primary gnarled limbs forking out from upper trunk
-    const numLimbs = 5;
-    for (let b = 0; b < numLimbs; b++) {
-      const ang = (b / numLimbs) * Math.PI * 2 + rand() * 0.6;
-      const limbLen = spread * (0.72 + rand() * 0.45);
-      const startY = height * (0.64 + rand() * 0.26);
-      const tilt = 0.48 + rand() * 0.36;
-      const dx = Math.cos(ang) * Math.sin(tilt);
-      const dy = Math.cos(tilt);
-      const dz = Math.sin(ang) * Math.sin(tilt);
-
-      const midX = tx + dx * limbLen * 0.5;
-      const midY = startY + dy * limbLen * 0.5;
-      const midZ = tz + dz * limbLen * 0.5;
-
-      const limb = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.105, limbLen, 6), matBark);
-      limb.position.set(midX, midY, midZ);
-      limb.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(dx, dy, dz).normalize());
-      scene.add(limb);
-
-      // Tip of primary limb + secondary twig fork -> spawn dense irregular foliage cards!
-      const tipX = tx + dx * limbLen;
-      const tipY = startY + dy * limbLen;
-      const tipZ = tz + dz * limbLen;
-      foliagePositions.push({ x: tipX, y: tipY, z: tipZ, r: spread * 0.58 });
-      foliagePositions.push({ x: midX + dx * 0.4, y: midY + 0.45, z: midZ + dz * 0.4, r: spread * 0.45 });
+  for (const [tx, tz, height, spread, seed] of treeSpecs) {
+    const { barkGeo, foliageAnchors: anchors } = createOrganicTreeBarkGeometry(seed, height, spread);
+    addMesh(barkGeo, matBark, [tx, 0.0, tz], [0, rand() * 6.28, 0], null, true);
+    for (const a of anchors) {
+      foliageAnchors.push({ x: tx + a.pos.x, y: a.pos.y, z: tz + a.pos.z, r: a.radius });
     }
-    // Crown apex cluster
-    foliagePositions.push({ x: tx, y: height + spread * 0.45, z: tz, r: spread * 0.65 });
-  };
-
-  buildOrganicTree(16.8, -1.9, 3.8, 2.2);
-  buildOrganicTree(20.6,  2.9, 4.6, 2.6);
-  buildOrganicTree(19.4, -6.0, 4.1, 2.3);
-  buildOrganicTree(17.5,  6.8, 3.6, 2.1);
-  // Trees outside the South windows casting natural dappled silhouettes!
-  buildOrganicTree(-6.5, 14.5, 4.4, 2.5);
-  buildOrganicTree( 2.8, 16.0, 5.0, 2.7);
-  buildOrganicTree(10.5, 13.8, 4.1, 2.3);
+  }
 
   // Overgrown ground shrubs near courtyard fence & wall breach
-  foliagePositions.push({ x: 14.2, y: 0.55, z: -2.6, r: 0.9 });
-  foliagePositions.push({ x: 14.8, y: 0.48, z:  3.5, r: 0.85 });
-  foliagePositions.push({ x: 18.2, y: 0.72, z:  0.8, r: 1.15 });
-  foliagePositions.push({ x: 18.6, y: 0.65, z: -4.2, r: 1.05 });
+  foliageAnchors.push({ x: 14.2, y: 0.55, z: -2.6, r: 0.95 });
+  foliageAnchors.push({ x: 14.8, y: 0.48, z:  3.5, r: 0.90 });
+  foliageAnchors.push({ x: 18.2, y: 0.72, z:  0.8, r: 1.20 });
+  foliageAnchors.push({ x: 18.6, y: 0.65, z: -4.2, r: 1.10 });
 
-  // Build 2,600 instanced multi-toned irregular organic leaf cards across all branch crowns!
-  const canopyCount = 2600;
-  // Irregular diamond/leaf sprig quad (double-sided for realistic dappled sunlight filtering)
-  const sprigGeo = new THREE.PlaneGeometry(0.42, 0.28);
+  // 520 Crossed 3D Botanical Alpha-Cutout Foliage Clusters (Nano Banana Pro 3 leaf card!)
+  const canopyCount = 520;
+  const foliageClusterGeo = createCrossedFoliageCardGeometry(1.18);
   const matCanopy = makeMat({
     baseColor: new THREE.Color(1.0, 1.0, 1.0),
-    roughness: 0.74,
+    roughness: 0.78,
     metallic: 0.0,
+    albedoMap: textures.foliage,
+    alphaCutout: true,
+    translucency: 0.75,
   });
   matCanopy.side = THREE.DoubleSide;
-  const canopyInst = new THREE.InstancedMesh(sprigGeo, matCanopy, canopyCount);
+  const canopyInst = new THREE.InstancedMesh(foliageClusterGeo, matCanopy, canopyCount);
   for (let i = 0; i < canopyCount; i++) {
-    const cl = foliagePositions[i % foliagePositions.length];
-    // Gaussian-like spherical scatter inside each branch sub-crown
+    const cl = foliageAnchors[i % foliageAnchors.length];
     const u = rand() * Math.PI * 2;
     const v = Math.acos(2 * rand() - 1);
-    const rad = cl.r * Math.cbrt(rand()) * (0.65 + 0.45 * rand());
+    const rad = cl.r * Math.cbrt(rand()) * 0.85;
     const fx = cl.x + Math.sin(v) * Math.cos(u) * rad;
-    const fy = Math.max(0.18, cl.y + Math.cos(v) * rad * 0.78);
+    const fy = Math.max(0.35, cl.y + Math.cos(v) * rad * 0.72);
     const fz = cl.z + Math.sin(v) * Math.sin(u) * rad;
 
-    const sc = 0.65 + rand() * 1.15;
+    const sc = 0.78 + rand() * 0.75;
     dummy.position.set(fx, fy, fz);
-    dummy.rotation.set(rand() * 6.28, rand() * 6.28, rand() * 6.28);
-    dummy.scale.set(sc, sc * (0.75 + rand() * 0.5), 1.0);
+    dummy.rotation.set((rand() - 0.5) * 0.65, rand() * 6.28, (rand() - 0.5) * 0.65);
+    dummy.scale.set(sc, sc * (0.85 + rand() * 0.35), sc);
     dummy.updateMatrix();
     canopyInst.setMatrixAt(i, dummy.matrix);
 
-    // Rich autumn/late-summer palette: deep shadowed forest olive -> warm golden-hour rim olive-amber!
+    // Subtle organic sun-crown tint variation (preserves rich photographed olive/autumn leaves!)
     const sunTip = Math.max(0, Math.min(1, (fy - 2.0) / 4.2));
-    const tone = rand();
-    if (tone < 0.22) {
-      // Warm golden-ochre late-afternoon autumn leaves
-      color.setRGB(0.24 + 0.14 * sunTip, 0.21 + 0.10 * sunTip, 0.06);
-    } else {
-      // Deep natural olive-pine green (dark enough to read realistically against bright sky!)
-      color.setRGB(0.08 + 0.07 * sunTip + rand() * 0.04, 0.14 + 0.10 * sunTip + rand() * 0.05, 0.05 + rand() * 0.03);
-    }
+    const shade = 0.62 + 0.34 * sunTip + rand() * 0.16;
+    color.setRGB(shade * (0.96 + rand() * 0.12), shade, shade * (0.86 + rand() * 0.12));
     canopyInst.setColorAt(i, color);
   }
   canopyInst.instanceMatrix.needsUpdate = true;
@@ -488,15 +461,13 @@ export function buildSceneProps({ scene, shadowGroup, textures, sharedUniforms }
   addMesh(new THREE.CylinderGeometry(0.02, 0.02, 14.5, 6), matRusted, [18.5, 2.28, 1.2], [Math.PI / 2, 0, 0]);
 
   // ===========================================================================
-  // 10. 3,400+ INSTANCED RUBBLE CHUNKS, BROKEN TILE SHARDS & WINDBLOWN LEAVES
-  //     (Strictly bounded so ZERO shards ever float over the sunken pool cutout!)
+  // 10. SCULPTED VORONOI-FRACTURED CONCRETE RUBBLE, TILE SHARDS & LEAVES
+  //     3 distinct high-res chiseled rock/masonry meshes (zero low-poly dodecahedrons!)
   // ===========================================================================
-  // Helper: sample a guaranteed valid point on the pool deck (strictly outside pool cutout!)
   const sampleDeckPoint = () => {
     for (let tries = 0; tries < 20; tries++) {
       const x = (rand() - 0.5) * 23.0;
       const z = (rand() - 0.5) * 15.2;
-      // Pool cutout + coping is X: [-8.42..+8.42], Z: [-4.42..+4.42]
       if (Math.abs(x) > 8.55 || Math.abs(z) > 4.55) {
         return [x, z];
       }
@@ -504,46 +475,53 @@ export function buildSceneProps({ scene, shadowGroup, textures, sharedUniforms }
     return [9.2 + rand() * 2.2, (rand() - 0.5) * 14.0];
   };
 
-  // 10a. 1,100 Concrete Rubble Chunks (heaviest around West breach, South windows & walls)
-  const rubbleCount = 1100;
-  const rubbleGeo = new THREE.DodecahedronGeometry(0.11, 0);
-  const rubbleInst = new THREE.InstancedMesh(rubbleGeo, matConcreteDebris, rubbleCount);
-  for (let i = 0; i < rubbleCount; i++) {
-    let rx, ry, rz, s;
-    if (i < 520) {
-      // Concentrated collapse debris apron around West breach (strictly X >= 8.7 so never floating over pool!)
-      const spread = Math.pow(rand(), 1.3);
-      rx = Math.max(8.7, 12.0 + (rand() - 0.42) * 6.4 * spread);
-      rz = 0.3 + (rand() - 0.5) * 7.8 * (0.4 + 0.6 * spread);
-      ry = 0.0;
-      s = 0.45 + Math.pow(rand(), 2.2) * 2.3;
-      const dBreach = Math.hypot(rx - 12.1, (rz - 0.4) * 0.45);
-      if (dBreach < 2.2) ry += (2.2 - dBreach) * 0.14 * rand();
-    } else if (i < 820) {
-      // Scattered rubble strictly along deck edges & under South broken windows
-      rx = (rand() - 0.5) * 22.8;
-      rz = (rand() < 0.55) ? (4.65 + rand() * 3.0) : (-7.7 + rand() * 3.0);
-      ry = 0.0;
-      s = 0.3 + Math.pow(rand(), 2.0) * 1.4;
-    } else {
-      // Rubble tumbled down onto the dry shallow pool floor (away from corner stairs)
-      rx = -6.0 + rand() * 5.8;
-      rz = (rand() - 0.5) * 7.2;
-      ry = poolFloorY(rx);
-      s = 0.32 + Math.pow(rand(), 2.2) * 1.5;
+  // 10a. 960 Sculpted Fractured Concrete Rubble Chunks across 3 distinct chiseled variants
+  const rockVariants = [
+    createSculptedRockGeometry(401, 0.12, 2),
+    createSculptedRockGeometry(709, 0.13, 2),
+    createSculptedRockGeometry(913, 0.11, 2),
+  ];
+  const perVariant = 320;
+  for (let vIdx = 0; vIdx < 3; vIdx++) {
+    const rubbleInst = new THREE.InstancedMesh(rockVariants[vIdx], matConcreteDebris, perVariant);
+    for (let i = 0; i < perVariant; i++) {
+      const globalIdx = vIdx * perVariant + i;
+      let rx, ry, rz, s;
+      if (globalIdx < 460) {
+        // Collapse debris apron around West breach (strictly X >= 8.7)
+        const spread = Math.pow(rand(), 1.3);
+        rx = Math.max(8.7, 12.0 + (rand() - 0.42) * 6.4 * spread);
+        rz = 0.3 + (rand() - 0.5) * 7.8 * (0.4 + 0.6 * spread);
+        ry = 0.0;
+        s = 0.5 + Math.pow(rand(), 2.2) * 2.1;
+        const dBreach = Math.hypot(rx - 12.1, (rz - 0.4) * 0.45);
+        if (dBreach < 2.2) ry += (2.2 - dBreach) * 0.12 * rand();
+      } else if (globalIdx < 720) {
+        // Scattered rubble strictly along deck edges & under South broken windows
+        rx = (rand() - 0.5) * 22.8;
+        rz = (rand() < 0.55) ? (4.65 + rand() * 3.0) : (-7.7 + rand() * 3.0);
+        ry = 0.0;
+        s = 0.34 + Math.pow(rand(), 2.0) * 1.35;
+      } else {
+        // Rubble tumbled down onto the dry shallow pool floor (away from corner stairs)
+        rx = -6.0 + rand() * 5.8;
+        rz = (rand() - 0.5) * 7.2;
+        ry = poolFloorY(rx);
+        s = 0.35 + Math.pow(rand(), 2.2) * 1.45;
+      }
+      dummy.position.set(rx, ry + s * 0.036, rz);
+      dummy.rotation.set((rand() - 0.5) * 0.45, rand() * 6.28, (rand() - 0.5) * 0.45);
+      dummy.scale.set(s * (0.75 + rand() * 0.65), s * (0.65 + rand() * 0.55), s * (0.75 + rand() * 0.65));
+      dummy.updateMatrix();
+      rubbleInst.setMatrixAt(i, dummy.matrix);
+      const shade = 0.68 + rand() * 0.34;
+      color.setRGB(shade, shade * 0.98, shade * 0.94);
+      rubbleInst.setColorAt(i, color);
     }
-    dummy.position.set(rx, ry + s * 0.042, rz);
-    dummy.rotation.set(rand() * 6.28, rand() * 6.28, rand() * 6.28);
-    dummy.scale.set(s * (0.7 + rand() * 0.8), s * (0.45 + rand() * 0.55), s * (0.7 + rand() * 0.8));
-    dummy.updateMatrix();
-    rubbleInst.setMatrixAt(i, dummy.matrix);
-    const shade = 0.66 + rand() * 0.36;
-    color.setRGB(shade, shade * 0.98, shade * 0.93);
-    rubbleInst.setColorAt(i, color);
+    rubbleInst.instanceMatrix.needsUpdate = true;
+    if (rubbleInst.instanceColor) rubbleInst.instanceColor.needsUpdate = true;
+    scene.add(rubbleInst);
   }
-  rubbleInst.instanceMatrix.needsUpdate = true;
-  if (rubbleInst.instanceColor) rubbleInst.instanceColor.needsUpdate = true;
-  scene.add(rubbleInst);
 
   // 10b. 1,500 Chipped Ceramic Turquoise & Ivory Tile Shards underfoot (ZERO floating!)
   const shardCount = 1500;

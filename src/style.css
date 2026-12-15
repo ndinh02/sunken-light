@@ -312,6 +312,31 @@ input[type="range"] {
   font-size: 0.64rem;
 }
 
+/* Contextual Ladder Prompt */
+.ladder-hint {
+  position: fixed;
+  bottom: 76px;
+  left: 50%;
+  transform: translateX(-50%) translateY(6px);
+  z-index: 22;
+  padding: 6px 14px;
+  background: var(--bg-glass);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(217, 164, 91, 0.45);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--accent-amber);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.ladder-hint.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
 @media (max-width: 680px) {
   .panel { width: 224px; }
   .nav-hint { display: none; }

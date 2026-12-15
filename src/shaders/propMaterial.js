@@ -12,6 +12,8 @@ export function createPropMaterial({
   normalMap = null,
   ormMap = null,
   uvScale = 1.0,
+  alphaCutout = false,
+  translucency = 0.0,
   useInstanceColor = false,
   sharedUniforms,
 }) {
@@ -58,6 +60,8 @@ export function createPropMaterial({
     uniform float uRoughness;
     uniform float uMetallic;
     uniform float uHasMaps;
+    uniform float uAlphaCutout;
+    uniform float uTranslucency;
     uniform sampler2D uAlbedoMap;
     uniform sampler2D uOrmMap;
 
@@ -141,6 +145,7 @@ export function createPropMaterial({
       }
 
       vec3 N = normalize(vNormal);
+      if (!gl_FrontFacing) N = -N;
       vec3 V = normalize(cameraPosition - vWorldPos);
 
       vec3 albedo = uBaseColor * vInstColor;
@@ -149,7 +154,11 @@ export function createPropMaterial({
       float ao = 1.0;
 
       if (uHasMaps > 0.5) {
-        vec3 texAlb = pow(texture2D(uAlbedoMap, vUv).rgb, vec3(2.2));
+        vec4 texSample = texture2D(uAlbedoMap, vUv);
+        if (uAlphaCutout > 0.5 && texSample.a < 0.42) {
+          discard;
+        }
+        vec3 texAlb = pow(texSample.rgb, vec3(2.2));
         vec3 orm = texture2D(uOrmMap, vUv).rgb;
         albedo *= texAlb;
         ao = orm.r;
@@ -163,9 +172,13 @@ export function createPropMaterial({
 
       vec3 F0 = mix(vec3(0.04), albedo, metal);
 
-      // 1. Direct Sun + Shadows
+      // 1. Direct Sun + Shadows (+ Backlit Subsurface Leaf Translucency for botanical foliage!)
       float sunVis = sampleSunShadow(uSunShadowMap, vShadowCoord, N, uSunDir, gl_FragCoord.xy);
       vec3 directSun = evalDirectBRDF(N, V, uSunDir, albedo, rough, metal, F0) * uSunColor * sunVis;
+      if (uTranslucency > 0.01) {
+        float backLight = pow(clamp(dot(V, -uSunDir), 0.0, 1.0), 3.0) * 0.55 + max(0.0, dot(-N, uSunDir)) * 0.35;
+        directSun += albedo * vec3(1.15, 0.92, 0.42) * uSunColor * (backLight * uTranslucency * (0.35 + 0.65 * sunVis) * INV_PI);
+      }
 
       // 2. C++ 3D L1 SH Irradiance Probes (Sky + Multi-Bounce GI!)
       vec3 probeSky, probeBounce;
@@ -214,6 +227,8 @@ export function createPropMaterial({
       uRoughness: { value: roughness },
       uMetallic: { value: metallic },
       uHasMaps: { value: albedoMap ? 1.0 : 0.0 },
+      uAlphaCutout: { value: alphaCutout ? 1.0 : 0.0 },
+      uTranslucency: { value: translucency },
       uAlbedoMap: { value: albedoMap || sharedUniforms.uWhiteTex.value },
       uOrmMap: { value: ormMap || sharedUniforms.uWhiteTex.value },
       uUvScale: { value: uvScale },

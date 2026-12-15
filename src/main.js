@@ -7,12 +7,13 @@ import { createVolumetricMaterial, createVolumetricBlurMaterial } from './shader
 import { createBloomExtractMaterial, createBloomBlurMaterial, createFinalCompositeMaterial } from './shaders/hdrPostPass.js';
 import { buildSceneProps } from './sceneProps.js';
 import { NatatoriumAudio } from './audio.js';
+import { PhysicsWorld } from './physics.js';
 
 // =============================================================================
-// SUNKEN LIGHT — Custom Hybrid GI + HDR + Volumetric Engine
+// SUNKEN LIGHT — Custom Hybrid GI + HDR + Volumetric + Rapier3D Physics Engine
 // Three.js is used strictly for Camera, GPU Buffers, WebGL2 RenderTargets & Input.
 // Lighting, Multi-Bounce Diffuse GI (C++), PBR/BRDF (GLSL), Planar Reflections,
-// Raymarched Volumetrics, and AgX HDR Post-Processing are built from scratch.
+// Raymarched Volumetrics, AgX HDR, and Rapier WASM Physics are built from scratch.
 // =============================================================================
 
 const SUN_DIR = new THREE.Vector3(0.30, 0.36, 0.883).normalize();
@@ -22,17 +23,17 @@ const WATER_Y = -1.75;
 const VIEWPOINTS = [
   {
     name: 'Poolside Vista',
-    pos: new THREE.Vector3(-9.4, 1.72, -1.8),
+    pos: new THREE.Vector3(-9.4, 1.62, -1.8),
     look: new THREE.Vector3(6.0, 0.7, 1.4),
   },
   {
     name: 'Graffiti Gallery (GI)',
-    pos: new THREE.Vector3(-1.5, 1.62, -2.5),
+    pos: new THREE.Vector3(-1.5, 0.35, -2.1),
     look: new THREE.Vector3(3.8, 1.75, -7.8),
   },
   {
     name: 'Deep End Reflection',
-    pos: new THREE.Vector3(2.8, 1.55, -5.2),
+    pos: new THREE.Vector3(2.8, 1.62, -5.2),
     look: new THREE.Vector3(4.2, -0.4, 4.8),
   },
   {
@@ -42,7 +43,7 @@ const VIEWPOINTS = [
   },
   {
     name: 'Collapsed Wall Breach',
-    pos: new THREE.Vector3(8.8, 1.72, -3.2),
+    pos: new THREE.Vector3(8.8, 1.62, -3.2),
     look: new THREE.Vector3(14.5, 1.4, 1.6),
   },
 ];
@@ -57,25 +58,6 @@ const MAT_ALBEDO_PROXY = {
   5: new THREE.Color(0.46, 0.28, 0.18), // Rusted steel
   6: new THREE.Color(0.48, 0.45, 0.38), // Exterior concrete
 };
-
-function poolFloorY(x) {
-  const t = Math.max(0, Math.min(1, (x + 8.0) / 16.0));
-  return -1.10 - 1.30 * t;
-}
-
-// Determine walkable ground height at (x, z) so player can walk right down the steps into the pool!
-function getFloorHeight(x, z) {
-  // Corner walk-in steps at X: -8..-6.2, Z: -4..-2.3
-  if (x >= -8.05 && x <= -6.15 && z >= -4.05 && z <= -2.25) {
-    const t = Math.max(0, Math.min(1, (x + 8.0) / 1.8));
-    return -t * 1.10;
-  }
-  // Inside pool basin (allow walking down dry shallow end up to ankle-deep water!)
-  if (x > -8.0 && x < 8.0 && z > -4.0 && z < 4.0) {
-    return Math.max(poolFloorY(x), WATER_Y - 0.12);
-  }
-  return 0.0;
-}
 
 async function init() {
   const loadingEl = document.getElementById('loading-overlay');
@@ -124,6 +106,9 @@ async function init() {
     lmSky,
     lmBounce1,
     lmBounce23,
+    foliageTex,
+    barkAlbedo,
+    barkOrm,
     ...loadedMats
   ] = await Promise.all([
     loadBinaryAsset('scene_static.bin'),
@@ -131,10 +116,16 @@ async function init() {
     loadTextureAsset('lightmaps/lm_sky.png',      { repeat: false, flipY: false, anisotropy: 1 }),
     loadTextureAsset('lightmaps/lm_bounce1.png',  { repeat: false, flipY: false, anisotropy: 1 }),
     loadTextureAsset('lightmaps/lm_bounce23.png', { repeat: false, flipY: false, anisotropy: 1 }),
+    loadTextureAsset('textures/foliage_branch.webp', { repeat: false, anisotropy: 4 }),
+    loadTextureAsset('textures/bark_albedo.webp',    { repeat: true,  anisotropy: 4 }),
+    loadTextureAsset('textures/bark_orm.webp',       { repeat: true,  anisotropy: 4 }),
     ...matNames.map((n) => texPromises[n]),
   ]);
 
-  const textures = {};
+  const textures = {
+    foliage: foliageTex,
+    bark: { albedo: barkAlbedo, orm: barkOrm },
+  };
   matNames.forEach((name, idx) => {
     const [albedo, normal, orm] = loadedMats[idx];
     textures[name] = { albedo, normal, orm };
@@ -142,6 +133,11 @@ async function init() {
 
   const probeData = parseProbeVolume(probesBin);
   const staticGroups = parseStaticScene(sceneBin);
+
+  // Initialize Rapier3D WASM Rigid-Body Colliders & Kinematic Character Controller
+  setStatus('Initializing Rapier3D WASM physics colliders & ladder zones...');
+  const physics = new PhysicsWorld();
+  await physics.init(staticGroups);
 
   // 1x1 neutral white fallback texture
   const whiteTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
@@ -391,11 +387,12 @@ async function init() {
     activeViewpoint: 0,
   };
 
-  function setCameraPose(pos, lookTarget) {
+  function setCameraPose(pos, lookTarget, syncPhysics = true) {
     state.pos.copy(pos);
     const dir = lookTarget.clone().sub(pos).normalize();
     state.yaw = Math.atan2(-dir.x, -dir.z);
     state.pitch = Math.asin(Math.max(-0.98, Math.min(0.98, dir.y)));
+    if (syncPhysics) physics.setEyePosition(pos);
   }
   setCameraPose(VIEWPOINTS[0].pos, VIEWPOINTS[0].look);
 
@@ -662,8 +659,9 @@ async function init() {
       fpsTimer = 0;
     }
 
-    // 1. Update Camera (First-Person Body-Cam or Smooth Cinematic Architectural Tour)
+    // 1. Update Camera (Rapier3D Kinematic Capsule Physics + Ladders, or Cinematic Tour)
     let isMoving = false;
+    const elLadderHint = document.getElementById('ladder-hint');
     if (state.cinematicTour) {
       state.tourTime += dt * 0.11;
       const seg = state.tourTime % VIEWPOINTS.length;
@@ -673,37 +671,47 @@ async function init() {
       const ease = f * f * (3 - 2 * f);
       const p = VIEWPOINTS[i0].pos.clone().lerp(VIEWPOINTS[i1].pos, ease);
       const l = VIEWPOINTS[i0].look.clone().lerp(VIEWPOINTS[i1].look, ease);
-      setCameraPose(p, l);
+      setCameraPose(p, l, false);
+      if (elLadderHint) elLadderHint.classList.remove('visible');
     } else {
       forward.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
       right.set(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
-      const speed = state.keys['shift'] ? 6.2 : 3.4;
+
+      let forwardInput = 0;
       const move = new THREE.Vector3();
-      if (state.keys['w'] || state.keys['arrowup']) move.add(forward);
-      if (state.keys['s'] || state.keys['arrowdown']) move.sub(forward);
+      if (state.keys['w'] || state.keys['arrowup']) { move.add(forward); forwardInput += 1; }
+      if (state.keys['s'] || state.keys['arrowdown']) { move.sub(forward); forwardInput -= 1; }
       if (state.keys['d'] || state.keys['arrowright']) move.add(right);
       if (state.keys['a'] || state.keys['arrowleft']) move.sub(right);
-      if (move.lengthSq() > 0.001) {
-        move.normalize().multiplyScalar(speed * dt);
-        state.pos.add(move);
-        isMoving = true;
+      if (move.lengthSq() > 0.001) move.normalize();
+
+      const jumpPressed = Boolean(state.keys[' ']);
+      const sprint = Boolean(state.keys['shift']);
+
+      // Run real Rapier3D WASM collision, gravity, stair autostep, and ladder climbing!
+      const res = physics.step(dt, move, { forwardInput, jumpPressed, sprint });
+      physics.getEyePosition(state.pos);
+      isMoving = res.isMoving;
+
+      // Show contextual ladder prompt when standing next to or climbing a ladder
+      if (elLadderHint) {
+        const hint = physics.getPromptHint();
+        if (hint) {
+          elLadderHint.textContent = hint;
+          elLadderHint.classList.add('visible');
+        } else {
+          elLadderHint.classList.remove('visible');
+        }
       }
-
-      // Room & exterior courtyard bounds collision
-      state.pos.x = Math.max(-11.3, Math.min(state.pos.z > -2.1 && state.pos.z < 2.8 ? 17.5 : 11.3, state.pos.x));
-      state.pos.z = Math.max(-7.3, Math.min(7.3, state.pos.z));
-
-      // Smoothly follow walkable floor / pool steps height (eye height 1.68m)
-      const targetY = getFloorHeight(state.pos.x, state.pos.z) + 1.68;
-      state.pos.y += (targetY - state.pos.y) * Math.min(1.0, dt * 10.0);
 
       // Subtle footsteps & body-camera walking bob
       if (isMoving) {
-        state.walkBob += dt * (state.keys['shift'] ? 12.5 : 8.5);
-        state.stepPhase += dt * (state.keys['shift'] ? 2.8 : 1.9);
+        state.walkBob += dt * (sprint ? 12.5 : 8.5);
+        state.stepPhase += dt * (sprint ? 2.8 : 1.9);
         if (state.stepPhase >= 1.0) {
           state.stepPhase -= 1.0;
-          const isWet = (state.pos.y - 1.68 < -1.55) || (state.pos.z > 3.8);
+          const feetY = physics.getFeetY();
+          const isWet = !res.onLadder && ((feetY < -1.55) || (Math.abs(feetY) < 0.12 && state.pos.z > 3.8));
           audio.playFootstep(isWet);
         }
       }
