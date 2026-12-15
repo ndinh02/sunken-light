@@ -1,0 +1,6 @@
+node_modules/
+dist/
+dist-standalone/
+gi_baker/baker
+gi_baker/*.raw
+.DS_Store
